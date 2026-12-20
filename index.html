@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>おうち見守りカメラ</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Hiragino Sans", sans-serif; background: #111; color: #eee; }
+  header { padding: 12px 16px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 18px; margin: 0; flex: 1; }
+  #status { font-size: 14px; padding: 4px 10px; border-radius: 999px; background: #333; }
+  #status.on { background: #1b5e20; }
+  #status.alert { background: #b71c1c; }
+  main { display: grid; grid-template-columns: 1fr 340px; gap: 12px; padding: 0 16px 16px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .videoBox { position: relative; background: #000; border-radius: 10px; overflow: hidden; }
+  video, #overlay { width: 100%; display: block; }
+  #overlay { position: absolute; inset: 0; height: 100%; pointer-events: none; }
+  .panel { background: #1e1e1e; border-radius: 10px; padding: 14px; }
+  .panel h2 { font-size: 15px; margin: 0 0 10px; }
+  label { display: block; font-size: 14px; margin: 10px 0 4px; }
+  input[type=text], input[type=number] { width: 100%; padding: 8px; font-size: 16px; border-radius: 6px; border: 1px solid #444; background: #111; color: #eee; }
+  input[type=range] { width: 100%; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .check { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-size: 14px; }
+  .check input { width: 20px; height: 20px; }
+  button { font-size: 16px; padding: 10px 14px; border-radius: 8px; border: 0; background: #2962ff; color: #fff; cursor: pointer; }
+  button.secondary { background: #444; }
+  button.danger { background: #c62828; }
+  button:disabled { opacity: .5; }
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .note { font-size: 12px; color: #aaa; line-height: 1.5; }
+  #log { font-size: 12px; color: #bbb; max-height: 140px; overflow: auto; white-space: pre-wrap; margin-top: 8px; }
+  #gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; padding: 0 16px 24px; }
+  #gallery figure { margin: 0; background: #1e1e1e; border-radius: 8px; overflow: hidden; }
+  #gallery img { width: 100%; display: block; cursor: pointer; }
+  #gallery figcaption { font-size: 12px; padding: 4px 6px; color: #bbb; }
+  #blackout { position: fixed; inset: 0; background: #000; display: none; z-index: 10; color: #333; font-size: 12px; align-items: flex-end; justify-content: center; padding-bottom: 20px; }
+  #blackout.show { display: flex; }
+</style>
+</head>
+<body>
+<header>
+  <h1>おうち見守りカメラ</h1>
+  <span id="status">停止中</span>
+</header>
+
+<main>
+  <div>
+    <div class="videoBox">
+      <video id="video" playsinline muted autoplay></video>
+      <canvas id="overlay"></canvas>
+    </div>
+    <div class="btns">
+      <button id="startBtn">監視スタート</button>
+      <button id="stopBtn" class="secondary" disabled>停止</button>
+      <button id="darkBtn" class="secondary">画面を暗くする</button>
+    </div>
+    <div id="log"></div>
+  </div>
+
+  <div class="panel">
+    <h2>設定</h2>
+    <label>ntfy の通知チャンネル名（合言葉）</label>
+    <div class="row">
+      <input type="text" id="topic">
+      <button id="newTopic" class="secondary" title="ランダムに作り直す">↻</button>
+    </div>
+    <p class="note">スマホの ntfy アプリでこの名前を「購読」すると通知が届きます。名前を知っている人は誰でも受信できるので、推測されにくい長い名前のままにしてください。</p>
+
+    <div class="check"><input type="checkbox" id="detPerson" checked><span>人を検知</span></div>
+    <div class="check"><input type="checkbox" id="detPet"><span>犬・猫も検知</span></div>
+    <div class="check"><input type="checkbox" id="attach" checked><span>通知に写真を付ける</span></div>
+    <p class="note">写真付きにすると画像が ntfy.sh のサーバーを経由します（数時間で自動削除）。気になる場合はオフにすると、写真はこの iPad の中だけに保存されます。</p>
+
+    <label>動きの感度：<span id="sensVal"></span></label>
+    <input type="range" id="sens" min="1" max="10" step="1">
+
+    <label>人と判定する確信度：<span id="confVal"></span>%</label>
+    <input type="range" id="conf" min="30" max="90" step="5">
+
+    <label>次の通知までの間隔（秒）</label>
+    <input type="number" id="cooldown" min="10" max="3600">
+
+    <div class="btns">
+      <button id="testBtn" class="secondary">テスト通知</button>
+    </div>
+  </div>
+</main>
+
+<div style="padding:0 16px;display:flex;align-items:center;gap:12px;">
+  <h2 style="font-size:15px;flex:1;">撮影した写真（<span id="count">0</span>枚・新しい順）</h2>
+  <button id="clearBtn" class="danger">全部消す</button>
+</div>
+<div id="gallery"></div>
+
+<div id="blackout">画面をタップすると戻ります（監視は続いています）</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2/dist/coco-ssd.min.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const video = $('video'), overlay = $('overlay'), octx = overlay.getContext('2d');
+  const small = document.createElement('canvas'); small.width = 64; small.height = 48;
+  const sctx = small.getContext('2d', { willReadFrequently: true });
+  const snap = document.createElement('canvas');
+
+  // ---------- 設定 ----------
+  const randomTopic = () => 'mimamori-' + Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
+  const defaults = { topic: randomTopic(), detPerson: true, detPet: false, attach: true, sens: 5, conf: 60, cooldown: 60 };
+  const settings = Object.assign({}, defaults, JSON.parse(localStorage.getItem('mimamori-settings') || '{}'));
+  const save = () => localStorage.setItem('mimamori-settings', JSON.stringify(settings));
+  save();
+
+  const bind = (id, key, type) => {
+    const el = $(id);
+    if (type === 'check') el.checked = settings[key]; else el.value = settings[key];
+    el.addEventListener('input', () => {
+      settings[key] = type === 'check' ? el.checked : (type === 'num' ? Number(el.value) : el.value.trim());
+      save(); showVals();
+    });
+  };
+  bind('topic', 'topic', 'text'); bind('detPerson', 'detPerson', 'check'); bind('detPet', 'detPet', 'check');
+  bind('attach', 'attach', 'check'); bind('sens', 'sens', 'num'); bind('conf', 'conf', 'num'); bind('cooldown', 'cooldown', 'num');
+  const showVals = () => { $('sensVal').textContent = settings.sens; $('confVal').textContent = settings.conf; };
+  showVals();
+  $('newTopic').onclick = () => { settings.topic = randomTopic(); $('topic').value = settings.topic; save(); };
+
+  // ---------- ログ・状態 ----------
+  const log = msg => {
+    const t = new Date().toLocaleTimeString('ja-JP');
+    $('log').textContent = `[${t}] ${msg}\n` + $('log').textContent.slice(0, 3000);
+  };
+  const setStatus = (text, cls) => { $('status').textContent = text; $('status').className = cls || ''; };
+
+  // ---------- 写真の保存（IndexedDB） ----------
+  const MAX_PHOTOS = 300;
+  let db;
+  const openDB = () => new Promise((res, rej) => {
+    const r = indexedDB.open('mimamori', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('photos', { keyPath: 'time' });
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+  const tx = (mode, fn) => new Promise((res, rej) => {
+    const t = db.transaction('photos', mode); const s = t.objectStore('photos');
+    const out = fn(s); t.oncomplete = () => res(out && out.result); t.onerror = () => rej(t.error);
+  });
+  const addPhoto = async (blob, label) => {
+    await tx('readwrite', s => s.put({ time: Date.now(), blob, label }));
+    const keys = await tx('readonly', s => s.getAllKeys());
+    if (keys.length > MAX_PHOTOS) await tx('readwrite', s => keys.slice(0, keys.length - MAX_PHOTOS).forEach(k => s.delete(k)));
+    renderGallery();
+  };
+  let urls = [];
+  const renderGallery = async () => {
+    const all = (await tx('readonly', s => s.getAll())).reverse();
+    urls.forEach(URL.revokeObjectURL); urls = [];
+    $('count').textContent = all.length;
+    $('gallery').innerHTML = '';
+    all.slice(0, 60).forEach(p => {
+      const url = URL.createObjectURL(p.blob); urls.push(url);
+      const f = document.createElement('figure');
+      const img = document.createElement('img'); img.src = url; img.onclick = () => window.open(url, '_blank');
+      const c = document.createElement('figcaption'); c.textContent = new Date(p.time).toLocaleString('ja-JP') + ' ' + p.label;
+      f.append(img, c); $('gallery').append(f);
+    });
+  };
+  $('clearBtn').onclick = async () => {
+    if (!confirm('保存した写真を全部消しますか？')) return;
+    await tx('readwrite', s => s.clear()); renderGallery();
+  };
+
+  // ---------- 通知（ntfy） ----------
+  const notify = async (message, blob) => {
+    if (!settings.topic) { log('通知チャンネル名が空です'); return; }
+    const q = new URLSearchParams({ title: 'おうち見守りカメラ', message, tags: 'rotating_light', priority: 'high' });
+    let body = message;
+    if (blob && settings.attach) { q.set('filename', 'photo.jpg'); body = blob; }
+    try {
+      const r = await fetch(`https://ntfy.sh/${encodeURIComponent(settings.topic)}?${q}`, { method: 'PUT', body });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      log('スマホに通知しました');
+    } catch (e) { log('通知に失敗：' + e.message); }
+  };
+  $('testBtn').onclick = () => notify('テスト通知です。届いていれば設定OK。');
+
+  // ---------- 監視 ----------
+  let stream = null, model = null, running = false, timer = null, prev = null, busy = false, lastAlert = 0, wakeLock = null;
+
+  const requestWake = async () => {
+    try { if ('wakeLock' in navigator) { wakeLock = await navigator.wakeLock.request('screen'); } } catch (e) { log('画面スリープ防止が使えません。iPadの「自動ロック」を「なし」にしてください'); }
+  };
+  document.addEventListener('visibilitychange', () => { if (running && document.visibilityState === 'visible') requestWake(); });
+
+  // 縮小した白黒画像の差分で「動き」を判定（軽い処理）
+  const motionRatio = () => {
+    sctx.drawImage(video, 0, 0, 64, 48);
+    const d = sctx.getImageData(0, 0, 64, 48).data;
+    const gray = new Uint8Array(64 * 48);
+    for (let i = 0; i < gray.length; i++) gray[i] = (d[i * 4] * 3 + d[i * 4 + 1] * 6 + d[i * 4 + 2]) / 10;
+    let changed = 0;
+    if (prev) { for (let i = 0; i < gray.length; i++) if (Math.abs(gray[i] - prev[i]) > 25) changed++; }
+    prev = gray;
+    return changed / gray.length;
+  };
+
+  const targets = () => {
+    const t = [];
+    if (settings.detPerson) t.push('person');
+    if (settings.detPet) t.push('cat', 'dog');
+    return t;
+  };
+  const JA = { person: '人', cat: '猫', dog: '犬' };
+
+  const drawBoxes = preds => {
+    overlay.width = video.videoWidth; overlay.height = video.videoHeight;
+    octx.clearRect(0, 0, overlay.width, overlay.height);
+    octx.lineWidth = Math.max(3, overlay.width / 200); octx.strokeStyle = '#ff1744'; octx.fillStyle = '#ff1744';
+    octx.font = `${Math.max(18, overlay.width / 40)}px sans-serif`;
+    preds.forEach(p => { const [x, y, w, h] = p.bbox; octx.strokeRect(x, y, w, h); octx.fillText(`${JA[p.class]} ${Math.round(p.score * 100)}%`, x + 4, y + 24); });
+  };
+
+  const capture = preds => new Promise(res => {
+    snap.width = video.videoWidth; snap.height = video.videoHeight;
+    const c = snap.getContext('2d');
+    c.drawImage(video, 0, 0);
+    c.lineWidth = Math.max(3, snap.width / 200); c.strokeStyle = '#ff1744';
+    preds.forEach(p => c.strokeRect(...p.bbox));
+    c.fillStyle = 'rgba(0,0,0,.5)'; c.fillRect(0, snap.height - 36, 330, 36);
+    c.fillStyle = '#fff'; c.font = '22px sans-serif';
+    c.fillText(new Date().toLocaleString('ja-JP'), 8, snap.height - 10);
+    snap.toBlob(res, 'image/jpeg', 0.8);
+  });
+
+  const tick = async () => {
+    if (!running || busy || video.readyState < 2) return;
+    busy = true;
+    try {
+      // 感度1→動き8%以上、感度10→0.5%以上で反応
+      const threshold = 0.08 - (settings.sens - 1) * (0.075 / 9);
+      const m = motionRatio();
+      if (m < threshold) { octx.clearRect(0, 0, overlay.width, overlay.height); return; }
+      const want = targets();
+      if (!want.length) return;
+      const preds = (await model.detect(video, 10)).filter(p => want.includes(p.class) && p.score >= settings.conf / 100);
+      drawBoxes(preds);
+      if (!preds.length) return;
+      const now = Date.now();
+      setStatus('検知！', 'alert'); setTimeout(() => running && setStatus('監視中', 'on'), 3000);
+      if (now - lastAlert < settings.cooldown * 1000) return;
+      lastAlert = now;
+      const names = [...new Set(preds.map(p => JA[p.class]))].join('・');
+      const blob = await capture(preds);
+      await addPhoto(blob, names);
+      log(`${names}を検知して撮影しました`);
+      notify(`${names}を検知しました（${new Date().toLocaleTimeString('ja-JP')}）`, blob);
+    } catch (e) { log('エラー：' + e.message); }
+    finally { busy = false; }
+  };
+
+  $('startBtn').onclick = async () => {
+    $('startBtn').disabled = true;
+    try {
+      setStatus('準備中…');
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+      video.srcObject = stream; await video.play();
+      if (!model) { log('AIモデルを読み込み中…（初回は少し時間がかかります）'); model = await cocoSsd.load({ base: 'lite_mobilenet_v2' }); }
+      running = true; prev = null;
+      await requestWake();
+      timer = setInterval(tick, 500);
+      setStatus('監視中', 'on'); $('stopBtn').disabled = false;
+      log('監視を開始しました');
+    } catch (e) {
+      log('開始できませんでした：' + e.message); setStatus('停止中'); $('startBtn').disabled = false;
+    }
+  };
+  $('stopBtn').onclick = () => {
+    running = false; clearInterval(timer);
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    if (wakeLock) { wakeLock.release(); wakeLock = null; }
+    octx.clearRect(0, 0, overlay.width, overlay.height);
+    setStatus('停止中'); $('startBtn').disabled = false; $('stopBtn').disabled = true;
+    log('監視を停止しました');
+  };
+
+  $('darkBtn').onclick = () => $('blackout').classList.add('show');
+  $('blackout').onclick = () => $('blackout').classList.remove('show');
+
+  openDB().then(d => { db = d; renderGallery(); }).catch(e => log('写真の保存領域が使えません：' + e.message));
+})();
+</script>
+</body>
+</html>
