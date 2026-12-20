@@ -3,7 +3,6 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="apple-mobile-web-app-capable" content="yes">
 <title>おうち見守りカメラ</title>
 <style>
   :root { color-scheme: dark; }
@@ -20,11 +19,11 @@
   video, #overlay { width: 100%; display: block; }
   #overlay { position: absolute; inset: 0; height: 100%; pointer-events: none; }
   .panel { background: #1e1e1e; border-radius: 10px; padding: 14px; }
-  .panel h2 { font-size: 15px; margin: 0 0 10px; }
+  .panel h2 { font-size: 15px; margin: 14px 0 8px; }
+  .panel h2:first-child { margin-top: 0; }
   label { display: block; font-size: 14px; margin: 10px 0 4px; }
-  input[type=text], input[type=number] { width: 100%; padding: 8px; font-size: 16px; border-radius: 6px; border: 1px solid #444; background: #111; color: #eee; }
+  input[type=number] { width: 100%; padding: 8px; font-size: 16px; border-radius: 6px; border: 1px solid #444; background: #111; color: #eee; }
   input[type=range] { width: 100%; }
-  .row { display: flex; gap: 8px; align-items: center; }
   .check { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-size: 14px; }
   .check input { width: 20px; height: 20px; }
   button { font-size: 16px; padding: 10px 14px; border-radius: 8px; border: 0; background: #2962ff; color: #fff; cursor: pointer; }
@@ -44,7 +43,7 @@
 </head>
 <body>
 <header>
-  <h1>おうち見守りカメラ</h1>
+  <h1>おうち見守りカメラ（iPad用）</h1>
   <span id="status">停止中</span>
 </header>
 
@@ -63,18 +62,10 @@
   </div>
 
   <div class="panel">
-    <h2>設定</h2>
-    <label>ntfy の通知チャンネル名（合言葉）</label>
-    <div class="row">
-      <input type="text" id="topic">
-      <button id="newTopic" class="secondary" title="ランダムに作り直す">↻</button>
-    </div>
-    <p class="note">スマホの ntfy アプリでこの名前を「購読」すると通知が届きます。名前を知っている人は誰でも受信できるので、推測されにくい長い名前のままにしてください。</p>
-
+    <h2>検知の設定</h2>
+    <p class="note">撮影した写真はこの iPad の中だけに保存されます。外部には一切送信しません。</p>
     <div class="check"><input type="checkbox" id="detPerson" checked><span>人を検知</span></div>
     <div class="check"><input type="checkbox" id="detPet"><span>犬・猫も検知</span></div>
-    <div class="check"><input type="checkbox" id="attach" checked><span>通知に写真を付ける</span></div>
-    <p class="note">写真付きにすると画像が ntfy.sh のサーバーを経由します（数時間で自動削除）。気になる場合はオフにすると、写真はこの iPad の中だけに保存されます。</p>
 
     <label>動きの感度：<span id="sensVal"></span></label>
     <input type="range" id="sens" min="1" max="10" step="1">
@@ -82,17 +73,14 @@
     <label>人と判定する確信度：<span id="confVal"></span>%</label>
     <input type="range" id="conf" min="30" max="90" step="5">
 
-    <label>次の通知までの間隔（秒）</label>
-    <input type="number" id="cooldown" min="10" max="3600">
-
-    <div class="btns">
-      <button id="testBtn" class="secondary">テスト通知</button>
-    </div>
+    <label>次に撮影するまでの間隔（秒）</label>
+    <input type="number" id="cooldown" min="5" max="3600">
+    <p class="note">同じ人を何枚も撮り続けないための間隔です。</p>
   </div>
 </main>
 
 <div style="padding:0 16px;display:flex;align-items:center;gap:12px;">
-  <h2 style="font-size:15px;flex:1;">撮影した写真（<span id="count">0</span>枚・新しい順）</h2>
+  <h2 style="font-size:15px;flex:1;">この iPad に保存した写真（<span id="count">0</span>枚・新しい順）</h2>
   <button id="clearBtn" class="danger">全部消す</button>
 </div>
 <div id="gallery"></div>
@@ -110,9 +98,9 @@
   const snap = document.createElement('canvas');
 
   // ---------- 設定 ----------
-  const randomTopic = () => 'mimamori-' + Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
-  const defaults = { topic: randomTopic(), detPerson: true, detPet: false, attach: true, sens: 5, conf: 60, cooldown: 60 };
+  const defaults = { detPerson: true, detPet: false, sens: 5, conf: 60, cooldown: 30 };
   const settings = Object.assign({}, defaults, JSON.parse(localStorage.getItem('mimamori-settings') || '{}'));
+  ['topic', 'key', 'attach'].forEach(k => delete settings[k]); // 旧版の通知設定を削除
   const save = () => localStorage.setItem('mimamori-settings', JSON.stringify(settings));
   save();
 
@@ -120,15 +108,14 @@
     const el = $(id);
     if (type === 'check') el.checked = settings[key]; else el.value = settings[key];
     el.addEventListener('input', () => {
-      settings[key] = type === 'check' ? el.checked : (type === 'num' ? Number(el.value) : el.value.trim());
+      settings[key] = type === 'check' ? el.checked : Number(el.value);
       save(); showVals();
     });
   };
-  bind('topic', 'topic', 'text'); bind('detPerson', 'detPerson', 'check'); bind('detPet', 'detPet', 'check');
-  bind('attach', 'attach', 'check'); bind('sens', 'sens', 'num'); bind('conf', 'conf', 'num'); bind('cooldown', 'cooldown', 'num');
+  bind('detPerson', 'detPerson', 'check'); bind('detPet', 'detPet', 'check');
+  bind('sens', 'sens', 'num'); bind('conf', 'conf', 'num'); bind('cooldown', 'cooldown', 'num');
   const showVals = () => { $('sensVal').textContent = settings.sens; $('confVal').textContent = settings.conf; };
   showVals();
-  $('newTopic').onclick = () => { settings.topic = randomTopic(); $('topic').value = settings.topic; save(); };
 
   // ---------- ログ・状態 ----------
   const log = msg => {
@@ -149,8 +136,8 @@
     const t = db.transaction('photos', mode); const s = t.objectStore('photos');
     const out = fn(s); t.oncomplete = () => res(out && out.result); t.onerror = () => rej(t.error);
   });
-  const addPhoto = async (blob, label) => {
-    await tx('readwrite', s => s.put({ time: Date.now(), blob, label }));
+  const addPhoto = async (time, blob, label) => {
+    await tx('readwrite', s => s.put({ time, blob, label }));
     const keys = await tx('readonly', s => s.getAllKeys());
     if (keys.length > MAX_PHOTOS) await tx('readwrite', s => keys.slice(0, keys.length - MAX_PHOTOS).forEach(k => s.delete(k)));
     renderGallery();
@@ -173,20 +160,6 @@
     if (!confirm('保存した写真を全部消しますか？')) return;
     await tx('readwrite', s => s.clear()); renderGallery();
   };
-
-  // ---------- 通知（ntfy） ----------
-  const notify = async (message, blob) => {
-    if (!settings.topic) { log('通知チャンネル名が空です'); return; }
-    const q = new URLSearchParams({ title: 'おうち見守りカメラ', message, tags: 'rotating_light', priority: 'high' });
-    let body = message;
-    if (blob && settings.attach) { q.set('filename', 'photo.jpg'); body = blob; }
-    try {
-      const r = await fetch(`https://ntfy.sh/${encodeURIComponent(settings.topic)}?${q}`, { method: 'PUT', body });
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      log('スマホに通知しました');
-    } catch (e) { log('通知に失敗：' + e.message); }
-  };
-  $('testBtn').onclick = () => notify('テスト通知です。届いていれば設定OK。');
 
   // ---------- 監視 ----------
   let stream = null, model = null, running = false, timer = null, prev = null, busy = false, lastAlert = 0, wakeLock = null;
@@ -233,14 +206,14 @@
     c.fillStyle = 'rgba(0,0,0,.5)'; c.fillRect(0, snap.height - 36, 330, 36);
     c.fillStyle = '#fff'; c.font = '22px sans-serif';
     c.fillText(new Date().toLocaleString('ja-JP'), 8, snap.height - 10);
-    snap.toBlob(res, 'image/jpeg', 0.8);
+    snap.toBlob(res, 'image/jpeg', 0.75);
   });
 
   const tick = async () => {
     if (!running || busy || video.readyState < 2) return;
     busy = true;
     try {
-      // 感度1→動き8%以上、感度10→0.5%以上で反応
+      // 感度1→画面の8%以上が変化、感度10→0.5%以上で反応
       const threshold = 0.08 - (settings.sens - 1) * (0.075 / 9);
       const m = motionRatio();
       if (m < threshold) { octx.clearRect(0, 0, overlay.width, overlay.height); return; }
@@ -255,9 +228,8 @@
       lastAlert = now;
       const names = [...new Set(preds.map(p => JA[p.class]))].join('・');
       const blob = await capture(preds);
-      await addPhoto(blob, names);
+      await addPhoto(now, blob, names);
       log(`${names}を検知して撮影しました`);
-      notify(`${names}を検知しました（${new Date().toLocaleTimeString('ja-JP')}）`, blob);
     } catch (e) { log('エラー：' + e.message); }
     finally { busy = false; }
   };
